@@ -1,0 +1,80 @@
+name: Build CodeOnTheGo APK
+
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - stage
+    paths:
+      - '**'
+      - '.github/workflows/build-apk.yml'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: build-apk-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    name: Build V8 Debug APK
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+
+    steps:
+      - name: Checkout source and pinned submodules
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          submodules: recursive
+
+      - name: Set up JDK 8 and 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: |
+            8
+            17
+          cache: gradle
+
+      - name: Set up Android SDK
+        uses: android-actions/setup-android@v3
+
+      - name: Install Android SDK and native build tools
+        run: |
+          sdkmanager "platforms;android-35" "build-tools;35.0.0" "cmake;3.31.4"
+
+      - name: Verify build tools
+        run: |
+          java -version
+          "${JAVA_HOME_8_X64}/bin/java" -version
+          cmake --version
+          sdkmanager --list_installed
+
+      - name: Configure Java 8 native-toolchain path
+        run: echo "Java_ROOT=$JAVA_HOME_8_X64" >> "$GITHUB_ENV"
+
+      - name: Disable split assets for CI
+        run: |
+          sed -i 's/const val SPLIT_ASSETS = \/\* false \*\/ true/const val SPLIT_ASSETS = \/\* false \*\/ false/' \
+            ./composite-builds/build-deps-common/constants/src/main/java/org/adfa/constants/constants.kt
+
+      - name: Make Gradle wrapper executable
+        run: chmod +x ./gradlew
+
+      - name: Build V8 Debug APK
+        run: |
+          ./gradlew :app:assembleV8Debug --no-daemon --stacktrace \
+            -Dorg.gradle.jvmargs="-Xmx5g -XX:MaxMetaspaceSize=1g -Dfile.encoding=UTF-8 --add-opens=java.base/java.lang=ALL-UNNAMED --add-opens=java.base/java.util=ALL-UNNAMED --add-opens=java.base/java.io=ALL-UNNAMED" \
+            -Dandroid.aapt2.daemonHeapSize=1024M \
+            -Dorg.gradle.workers.max=2 \
+            -Dorg.gradle.parallel=false
+
+      - name: Upload APK artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: CodeOnTheGo-v8-debug
+          path: app/build/outputs/apk/v8/debug/*.apk
+          if-no-files-found: error
+          retention-days: 7
